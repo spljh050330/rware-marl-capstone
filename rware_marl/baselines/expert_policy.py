@@ -36,11 +36,12 @@ class SingleAgentExpertPolicy:
                 continue
 
             best_delivery_distance = None
-            for goal in base.goals:  # RWARE stores goals as (x, y).
+            for goal in base.goals:  # RWARE stores goals as (y, x).
+                goal_xy = (int(goal[1]), int(goal[0]))
                 to_goal = bfs_path(
                     base,
                     shelf_pos,
-                    (int(goal[0]), int(goal[1])),
+                    goal_xy,
                     carrying=True,
                     excluded_shelf_id=int(shelf.id),
                     avoid_agents=False,
@@ -99,8 +100,8 @@ class SingleAgentExpertPolicy:
         reachable.sort(key=lambda item: (item[0], item[1], item[2]))
         return reachable[0][3]
 
-    def act(self, env) -> int:
-        """Return one integer RWARE action for the sole controlled robot."""
+    def act(self, env) -> Action:
+        """Return one RWARE Action enum for the sole controlled robot."""
         base = env.unwrapped
         if len(base.agents) != 1:
             raise ValueError(
@@ -115,52 +116,51 @@ class SingleAgentExpertPolicy:
             target = self._select_requested_shelf(base, agent)
             if target is None:
                 self.last_phase = "no_reachable_request"
-                return int(Action.NOOP)
+                return Action.NOOP
 
             target_pos = (int(target.x), int(target.y))
             if position == target_pos:
-                # Save the now-empty shelf cell for post-delivery unloading.
                 self.pickup_origin = target_pos
                 self.last_phase = "pickup"
-                return int(Action.TOGGLE_LOAD)
+                return Action.TOGGLE_LOAD
 
             path = bfs_path(base, position, target_pos, carrying=False)
             self.last_phase = "to_shelf"
-            return int(action_from_path(agent, path))
+            return action_from_path(agent, path)
 
         if self._is_requested(base, carried):
-            # The requested shelf is still in the queue: deliver it to a goal.
             best_path = None
             best_key = None
-            for goal in base.goals:
+            for goal in base.goals:  # RWARE stores goals as (y, x).
+                goal_xy = (int(goal[1]), int(goal[0]))
                 path = bfs_path(
                     base,
                     position,
-                    (int(goal[0]), int(goal[1])),
+                    goal_xy,
                     carrying=True,
                     excluded_shelf_id=int(carried.id),
                 )
                 if path is not None:
-                    key = (len(path), int(goal[1]), int(goal[0]))
+                    key = (len(path), int(goal[0]), int(goal[1]))
                     if best_key is None or key < best_key:
                         best_key, best_path = key, path
 
             self.last_phase = "to_goal"
             if best_path is None:
-                return int(Action.NOOP)
-            return int(action_from_path(agent, best_path))
+                return Action.NOOP
+            return action_from_path(agent, best_path)
 
-        # The shelf is no longer requested: delivery has occurred. RWARE keeps
-        # it attached to the robot until it is dropped on a non-highway cell.
+        # RWARE removes the delivered shelf from request_queue but keeps it
+        # attached to the robot until a later TOGGLE_LOAD on a non-highway cell.
         unload_path = self._unload_target(base, agent)
         if unload_path is None:
             self.last_phase = "unload_unreachable"
-            return int(Action.NOOP)
+            return Action.NOOP
 
         unload_pos = unload_path[-1]
         if position == unload_pos:
             self.last_phase = "unload"
-            return int(Action.TOGGLE_LOAD)
+            return Action.TOGGLE_LOAD
 
         self.last_phase = "to_unload"
-        return int(action_from_path(agent, unload_path))
+        return action_from_path(agent, unload_path)
