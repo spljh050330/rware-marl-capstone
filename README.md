@@ -271,42 +271,88 @@ Goal 좌표 버그가 포함된 CSV는 실패 실험 기록으로 보존한다. 
   - PR #1의 feature branch에서 분기한 stacked PR이다.
   - 좌표 수정, 회귀 테스트, 평가 진단 지표, 기준 README 통합 및 오래된 프로젝트 Markdown 정리를 포함한다.
   - 로컬 검증을 마친 뒤 PR #2를 먼저 feature branch에 병합하고, 이어서 PR #1을 main에 병합한다.
+- PR #3: https://github.com/spljh050330/rware-marl-capstone/pull/3
+  - `diagnose/expert-post-delivery-unload` → `fix/expert-goal-coordinate-and-project-readme`
+  - 배송 직후의 선반 좌표, 원래 집기 위치의 점유 상태, 적재 BFS 도달 가능성, 비고속도로 빈 칸 등을 출력하는 진단 스크립트만 추가한다.
+  - Expert 동작 자체는 변경하지 않았다. PR #3은 진단 결과를 확보한 뒤 처리한다.
 
 기존 프로젝트 설명 Markdown 중 `README_sensor_range.md`, `docs/expert_baseline_design.md`는 이 기준 README에 내용을 통합하고 정리한다. 외부 라이브러리인 `robotic-warehouse/` 내부 README와 문서는 upstream 문서이므로 유지한다.
 
-## 8. 다음에 즉시 수행할 일
+## 8. 현재 실험 결과와 다음 작업
 
-**가장 먼저 단일 로봇 Expert의 좌표 수정본을 로컬에서 검증한다. PPO를 재학습하거나 다중 로봇으로 확대하지 않는다.**
+### 8.1 좌표 수정 후 단일 로봇 평가
 
-현재 브랜치로 이동한 다음 실행:
+사용자가 Windows 환경에서 다음을 실행했고, **9개 단위 테스트가 모두 통과**했다.
 
 ```powershell
-git fetch origin
-git checkout fix/expert-goal-coordinate-and-project-readme
-git pull origin fix/expert-goal-coordinate-and-project-readme
-
 python -m unittest discover -s tests -v
-
 python -m rware_marl.evaluation.evaluate_baselines --episodes 20 --seed 42
 ```
 
-기대하는 테스트는 9개다. 특히 새 테스트는 Tiny Goal 좌표가 `(x,y)` 범위 안에 있는지와 Expert가 첫 단계부터 `NOOP`에 고착되지 않는지를 확인한다.
+업로드된 `results/expert_baseline_tiny_1ag.csv`에는 seed 42~61의 20개 paired episode가 있다.
 
-20 episode 평가에서 우선 확인할 항목:
-1. Expert의 `no_reachable_request`가 500회 반복되지 않는가?
-2. Expert가 `to_shelf`, `pickup`, `to_goal`, `to_unload`, `unload` 단계를 실제로 거치는가?
-3. 로봇 위치 변화와 집기·배송·하역이 발생하는가?
-4. Expert 배송이 0이 아니고 Random보다 높은가? 20회는 기능 확인용이므로 통계적 결론으로 사용하지 않는다.
+| 지표 | Expert | Random |
+|---|---:|---:|
+| 평균 배송 횟수 | 1.00 | 0.00 |
+| 배송 성공 에피소드 비율 | 100% | 0% |
+| 평균 스텝 | 500 | 500 |
+| 평균 위치 변화 | 23.8 | 68.3 |
+| 평균 집기 성공 | 1.0 | 5.8 |
+| 평균 하역 성공 | 0.0 | 4.7 |
 
-실행 중 오류가 나면 콘솔 전체와 최신 CSV를 확인한다. 성공하면 100개 이상, 여러 seed의 평가로 확장하고 평균 배송, 성공 에피소드 비율, 배송당 스텝, 픽업·하역 성공, 이동/대기/회전 비율을 기록한다.
+Expert는 20개 seed 모두에서 배송을 1회 완료했다. 이는 Goal 좌표 수정이 실제 환경에서 효과가 있음을 보여준다. 그러나 모든 에피소드가 500스텝까지 실행되었고, 하역 성공은 0회다. 따라서 현재 정책은 **첫 배송까지는 작동하지만 반복 배송 사이클은 아직 완성되지 않았다.**
 
-단일 로봇 Expert가 검증된 이후:
-1. 2 agents에서 각 로봇 독립 정책이 중복 선반을 추적하거나 경로 충돌을 일으키는지 확인
-2. 요청 선반 할당, 중복 할당 방지, 충돌·교착 처리, 작업 부하 분산을 도입
-3. 4·8·16 agents 등으로 규모 확장
-4. 레이아웃/통로/요청량을 통제하며 처리량, 성공률, 이동 거리, 대기·혼잡 지표 비교
-5. Expert와 Random 기준을 확보한 뒤 PPO를 다시 설계하거나 Expert demonstration 기반 학습을 검토
-6. 학습과 평가 레이아웃을 분리해 일반화를 별도 검증
+CSV의 `phase_counts`는 모든 Expert 에피소드에서 `pickup`, `to_goal`을 거친 뒤 `to_unload` 및 `unload_unreachable`가 반복되는 것을 보여준다. `unload_unreachable`는 에피소드당 약 450~480스텝이다. `no_reachable_request`는 0이다.
+
+Random의 배송 0회는 이번 20개 표본에서의 결과일 뿐, Random이 일반적으로 배송할 수 없다는 뜻은 아니다. 이 실험은 기능 확인용 소표본이다.
+
+### 8.2 하역 실패의 원인 분리
+
+현재 `SingleAgentExpertPolicy._unload_target()`은 우선 `pickup_origin`을 하역 후보로 사용한다. 해당 위치가 비고속도로이며 shelf grid가 비어 있는지 검사한 뒤, 적재 상태 BFS로 경로를 찾는다. 후보가 존재하는지와 후보까지 경로가 존재하는지는 별개의 조건이다.
+
+RWARE 원본 `warehouse.py` 확인 결과:
+- 선반을 들고 이동하면 선반 객체 좌표도 로봇과 함께 갱신된다.
+- 선반을 들고 있는 로봇은 다른 정지 선반이 점유한 칸으로 이동할 수 없다.
+- 하역은 비고속도로에서만 허용된다.
+- 배송 후에도 선반은 로봇에 계속 연결되어 있고, request queue에서만 교체된다.
+
+현재 CSV만으로는 하역 후보가 비어 있지 않은지, 또는 후보는 비어 있지만 적재 BFS가 도달하지 못하는지 확정할 수 없다. 임의로 경로 탐색 알고리즘을 수정하지 않는다.
+
+### 8.3 즉시 실행할 하역 진단
+
+PR #3의 `rware_marl/evaluation/diagnose_expert_unload.py`는 정책을 변경하지 않고 첫 배송 직후 상태를 출력한다.
+
+```powershell
+git fetch origin
+git switch diagnose/expert-post-delivery-unload
+git pull origin diagnose/expert-post-delivery-unload
+
+python -m unittest discover -s tests -v
+python -m rware_marl.evaluation.diagnose_expert_unload --episodes 3 --seed 42
+```
+
+출력에서 다음을 확인한다.
+1. `pickup_origin_is_empty`: 원래 집기 위치가 실제로 비었는가?
+2. `pickup_origin_is_highway`: 하역 가능한 비고속도로 위치인가?
+3. `loaded_bfs_to_pickup_origin_found`: 적재 상태에서 원래 위치로 돌아갈 수 있는가?
+4. `empty_non_highway_cell_count`: 다른 하역 후보가 있는가?
+5. `carried_shelf_position_xy`와 `agent_position_xy`: 배송 직후 선반과 로봇 좌표가 일치하는가?
+6. `policy_phase_after_delivery` 및 `policy_next_action`: Expert가 어떤 상태로 전이하는가?
+
+이 출력에 따라 후보 생성 로직, BFS, 또는 작업 상태 관리 중 수정할 부분을 특정한다. 진단 결과를 얻기 전에는 `unload_unreachable`에 대한 추측성 수정을 하지 않는다.
+
+### 8.4 하역 해결 후 진행 순서
+
+1. 하역 성공 및 다음 요청 선반 재집기 확인
+2. 20회 기능 평가 후 100~200회 이상, 복수 seed 평가
+3. 배송 횟수/에피소드, 작업 사이클 완료율, 평균 배송당 스텝, 집기·하역 성공, 이동·대기 비율 측정
+4. 단일 로봇 기준 정책 확정
+5. 2대 로봇으로 확장하며 중복 할당, 충돌, 교착, 부하 분산 문제 분석
+6. 이후 4·8·16대 및 레이아웃·통로·요청량 변화 실험
+7. Expert/Random 기준이 확보된 뒤 PPO 구조를 재검토하고, 필요하면 Expert demonstration을 활용한 학습을 검토
+8. 학습에 사용하지 않은 레이아웃으로 일반화 성능 평가
+
+현재 단계에서는 PPO 대규모 재학습이나 다중 로봇 실험을 시작하지 않는다. 먼저 단일 로봇이 집기→배송→하역→다음 요청을 반복할 수 있어야 한다.
 
 ## 9. 새 ChatGPT 세션을 위한 작업 규칙
 
