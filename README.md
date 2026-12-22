@@ -266,10 +266,11 @@ Goal 좌표 버그가 포함된 CSV는 실패 실험 기록으로 보존한다. 
   - `feature/single-agent-expert-baseline` → `main`
   - BFS Expert, evaluator, 테스트 및 최초 20-episode 진단 CSV를 포함한다.
   - 목표 좌표 오류가 발견되어 아직 병합하지 않는다.
-- 좌표 수정과 프로젝트 기준 README를 위한 후속 작업 브랜치:
-  - `fix/expert-goal-coordinate-and-project-readme`
-  - 이 브랜치는 PR #1 브랜치에서 분기한 stacked branch다.
-  - 후속 PR은 우선 PR #1의 feature branch를 대상으로 생성한다. 로컬 검증을 마친 뒤 두 단계로 병합한다.
+- PR #2: https://github.com/spljh050330/rware-marl-capstone/pull/2
+  - `fix/expert-goal-coordinate-and-project-readme` → `feature/single-agent-expert-baseline`
+  - PR #1의 feature branch에서 분기한 stacked PR이다.
+  - 좌표 수정, 회귀 테스트, 평가 진단 지표, 기준 README 통합 및 오래된 프로젝트 Markdown 정리를 포함한다.
+  - 로컬 검증을 마친 뒤 PR #2를 먼저 feature branch에 병합하고, 이어서 PR #1을 main에 병합한다.
 
 기존 프로젝트 설명 Markdown 중 `README_sensor_range.md`, `docs/expert_baseline_design.md`는 이 기준 README에 내용을 통합하고 정리한다. 외부 라이브러리인 `robotic-warehouse/` 내부 README와 문서는 upstream 문서이므로 유지한다.
 
