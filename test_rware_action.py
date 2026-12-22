@@ -2,7 +2,7 @@ import time
 import gymnasium as gym
 import rware
 
-env = gym.make("rware-large-8ag-v2", render_mode="human")
+env = gym.make("rware-tiny-16ag-v2", render_mode="human")
 obs, info = env.reset(seed=42)
 
 for step in range(200):
