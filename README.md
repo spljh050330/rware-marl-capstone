@@ -275,6 +275,11 @@ Goal 좌표 버그가 포함된 CSV는 실패 실험 기록으로 보존한다. 
   - `diagnose/expert-post-delivery-unload` → `fix/expert-goal-coordinate-and-project-readme`
   - 배송 직후의 선반 좌표, 원래 집기 위치의 점유 상태, 적재 BFS 도달 가능성, 비고속도로 빈 칸 등을 출력하는 진단 스크립트만 추가한다.
   - Expert 동작 자체는 변경하지 않았다. PR #3은 진단 결과를 확보한 뒤 처리한다.
+- PR #4: https://github.com/spljh050330/rware-marl-capstone/pull/4
+  - `fix/expert-allow-carried-shelf-unload-cell` → `diagnose/expert-post-delivery-unload`
+  - 운반 중인 선반이 현재 로봇 위치에 기록된 경우에도, 그 위치가 비고속도로이고 선반 ID가 현재 운반 선반과 일치하면 하역 후보로 인정한다.
+  - 다른 정지 선반은 계속 장애물로 취급한다. 하역 회귀 테스트 2개를 추가했다.
+  - Windows 로컬 테스트 및 평가 결과를 받은 뒤 PR #4부터 순서대로 병합한다.
 
 기존 프로젝트 설명 Markdown 중 `README_sensor_range.md`, `docs/expert_baseline_design.md`는 이 기준 README에 내용을 통합하고 정리한다. 외부 라이브러리인 `robotic-warehouse/` 내부 README와 문서는 upstream 문서이므로 유지한다.
 
@@ -306,40 +311,54 @@ CSV의 `phase_counts`는 모든 Expert 에피소드에서 `pickup`, `to_goal`을
 
 Random의 배송 0회는 이번 20개 표본에서의 결과일 뿐, Random이 일반적으로 배송할 수 없다는 뜻은 아니다. 이 실험은 기능 확인용 소표본이다.
 
-### 8.2 하역 실패의 원인 분리
+### 8.2 하역 실패 원인 확정 및 수정
 
-현재 `SingleAgentExpertPolicy._unload_target()`은 우선 `pickup_origin`을 하역 후보로 사용한다. 해당 위치가 비고속도로이며 shelf grid가 비어 있는지 검사한 뒤, 적재 상태 BFS로 경로를 찾는다. 후보가 존재하는지와 후보까지 경로가 존재하는지는 별개의 조건이다.
+사용자가 실행한 `diagnose_expert_unload.py --episodes 3 --seed 42` 결과에서 세 seed 모두 다음 조건이 확인됐다.
+- 원래 집기 위치는 범위 안이고 비고속도로다.
+- 배송 직후 해당 위치의 shelf grid 값은 0이다.
+- 적재 상태 BFS로 해당 위치에 도달할 수 있다.
+- 비어 있는 비고속도로 칸은 원래 집기 위치 하나다.
+- 운반 선반은 request queue에서 제거되었지만 계속 로봇에 연결되어 있다.
 
-RWARE 원본 `warehouse.py` 확인 결과:
-- 선반을 들고 이동하면 선반 객체 좌표도 로봇과 함께 갱신된다.
-- 선반을 들고 있는 로봇은 다른 정지 선반이 점유한 칸으로 이동할 수 없다.
-- 하역은 비고속도로에서만 허용된다.
-- 배송 후에도 선반은 로봇에 계속 연결되어 있고, request queue에서만 교체된다.
+원인은 `SingleAgentExpertPolicy._unload_target()`의 후보 점유 판정이다. RWARE는 운반 중인 Shelf 객체의 좌표를 로봇과 함께 갱신하고, grid 재계산 때 해당 선반 ID를 로봇 현재 칸의 shelf layer에 기록한다. 기존 코드는 하역 후보의 shelf layer가 반드시 0이어야 한다고 검사했다. 따라서 로봇이 원래 집기 위치에 도착하면 운반 중인 자기 선반 때문에 그 위치가 후보에서 탈락했다.
 
-현재 CSV만으로는 하역 후보가 비어 있지 않은지, 또는 후보는 비어 있지만 적재 BFS가 도달하지 못하는지 확정할 수 없다. 임의로 경로 탐색 알고리즘을 수정하지 않는다.
+### 8.3 수정 내용 및 즉시 검증
 
-### 8.3 즉시 실행할 하역 진단
+PR #4에서 다음을 수정했다.
+- 비고속도로 후보 칸의 shelf ID가 0이면 후보로 인정한다.
+- 단, 현재 로봇 위치의 shelf ID가 현재 운반 중인 선반 ID와 일치하는 경우에도 후보로 인정한다.
+- 다른 정지 선반 ID는 계속 거부한다.
+- 현재 칸에서 하역 시 `TOGGLE_LOAD`를 반환하는 회귀 테스트와 다른 선반 ID를 거부하는 테스트를 추가했다.
 
-PR #3의 `rware_marl/evaluation/diagnose_expert_unload.py`는 정책을 변경하지 않고 첫 배송 직후 상태를 출력한다.
+PR #4:
+https://github.com/spljh050330/rware-marl-capstone/pull/4
 
+수정 브랜치:
+`fix/expert-allow-carried-shelf-unload-cell`
+
+실행 순서:
 ```powershell
 git fetch origin
-git switch diagnose/expert-post-delivery-unload
-git pull origin diagnose/expert-post-delivery-unload
+git switch fix/expert-allow-carried-shelf-unload-cell
+git pull origin fix/expert-allow-carried-shelf-unload-cell
 
 python -m unittest discover -s tests -v
-python -m rware_marl.evaluation.diagnose_expert_unload --episodes 3 --seed 42
+python -m rware_marl.evaluation.evaluate_baselines --episodes 20 --seed 42
 ```
 
-출력에서 다음을 확인한다.
-1. `pickup_origin_is_empty`: 원래 집기 위치가 실제로 비었는가?
-2. `pickup_origin_is_highway`: 하역 가능한 비고속도로 위치인가?
-3. `loaded_bfs_to_pickup_origin_found`: 적재 상태에서 원래 위치로 돌아갈 수 있는가?
-4. `empty_non_highway_cell_count`: 다른 하역 후보가 있는가?
-5. `carried_shelf_position_xy`와 `agent_position_xy`: 배송 직후 선반과 로봇 좌표가 일치하는가?
-6. `policy_phase_after_delivery` 및 `policy_next_action`: Expert가 어떤 상태로 전이하는가?
+테스트는 기존 9개에서 11개가 되어야 한다. 예상되는 중요한 변화는 Expert의 `unload_successes`가 양수가 되고, `unload_unreachable` 단계에 450회 이상 고착되는 현상이 사라지는 것이다. 배송 횟수는 1회보다 늘어날 수 있지만, 이는 아직 검증되지 않은 기대값이지 보장된 결과가 아니다.
 
-이 출력에 따라 후보 생성 로직, BFS, 또는 작업 상태 관리 중 수정할 부분을 특정한다. 진단 결과를 얻기 전에는 `unload_unreachable`에 대한 추측성 수정을 하지 않는다.
+평가 CSV:
+`results/expert_baseline_tiny_1ag.csv`
+
+CSV에서 반드시 확인:
+- `deliveries`: 에피소드당 배송 횟수
+- `pickup_successes`: 실제 집기 성공 횟수
+- `unload_successes`: 실제 하역 성공 횟수
+- `phase_counts`: `to_unload` 다음 `unload`가 발생하는지, 이후 `to_shelf` 및 `pickup`으로 반복되는지
+- `no_reachable_request_steps`: 새 요청 선반 탐색에 고착되는지
+
+### 8.4 다음 단계
 
 ### 8.4 하역 해결 후 진행 순서
 
