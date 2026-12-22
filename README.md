@@ -285,82 +285,74 @@ Goal 좌표 버그가 포함된 CSV는 실패 실험 기록으로 보존한다. 
 
 ## 8. 현재 실험 결과와 다음 작업
 
-### 8.1 좌표 수정 후 단일 로봇 평가
+### 8.1 하역 버그 수정 후 단일 로봇 기능 평가
 
-사용자가 Windows 환경에서 다음을 실행했고, **9개 단위 테스트가 모두 통과**했다.
+사용자가 Windows 환경에서 PR #4 수정 브랜치의 테스트 및 평가를 실행했다.
 
 ```powershell
 python -m unittest discover -s tests -v
 python -m rware_marl.evaluation.evaluate_baselines --episodes 20 --seed 42
 ```
 
-업로드된 `results/expert_baseline_tiny_1ag.csv`에는 seed 42~61의 20개 paired episode가 있다.
+**검증 결과: 단위 테스트 11개 모두 통과.** Expert/Random 비교 평가의 콘솔 출력은 다음과 같다.
 
 | 지표 | Expert | Random |
 |---|---:|---:|
-| 평균 배송 횟수 | 1.00 | 0.00 |
+| 평균 배송 횟수 | 15.35 | 0.00 |
 | 배송 성공 에피소드 비율 | 100% | 0% |
 | 평균 스텝 | 500 | 500 |
-| 평균 위치 변화 | 23.8 | 68.3 |
-| 평균 집기 성공 | 1.0 | 5.8 |
-| 평균 하역 성공 | 0.0 | 4.7 |
 
-Expert는 20개 seed 모두에서 배송을 1회 완료했다. 이는 Goal 좌표 수정이 실제 환경에서 효과가 있음을 보여준다. 그러나 모든 에피소드가 500스텝까지 실행되었고, 하역 성공은 0회다. 따라서 현재 정책은 **첫 배송까지는 작동하지만 반복 배송 사이클은 아직 완성되지 않았다.**
+평가 CSV `results/expert_baseline_tiny_1ag.csv`에는 seed 42~61의 20개 paired episode가 기록되어 있다. Expert는 모든 에피소드에서 0이 아닌 배송 횟수를 달성했고, 에피소드별 배송 횟수는 14~17회였다. Expert의 idle_ratio는 모든 행에서 0이며, no_reachable_request_steps도 0이다.
 
-CSV의 `phase_counts`는 모든 Expert 에피소드에서 `pickup`, `to_goal`을 거친 뒤 `to_unload` 및 `unload_unreachable`가 반복되는 것을 보여준다. `unload_unreachable`는 에피소드당 약 450~480스텝이다. `no_reachable_request`는 0이다.
+CSV의 phase_counts에서 모든 Expert 에피소드가 `to_shelf`, `pickup`, `to_goal`, `to_unload`, `unload` 단계를 반복하는 것이 확인된다. `unload_successes`도 에피소드별로 양수이며 대부분 배송 횟수와 같거나 1회 적다. 따라서 기존에 수백 스텝 동안 `unload_unreachable`에 고착되던 문제는 이번 평가에서 재현되지 않았다.
 
-Random의 배송 0회는 이번 20개 표본에서의 결과일 뿐, Random이 일반적으로 배송할 수 없다는 뜻은 아니다. 이 실험은 기능 확인용 소표본이다.
+**판정:** 현재 확인 범위에서 Goal 좌표 오류와 배송 후 자기 선반 점유로 인한 하역 후보 누락 문제가 해결되었다. 단일 로봇 Expert가 집기→배송→하역→다음 작업으로 이어지는 반복 사이클을 수행한다.
 
-### 8.2 하역 실패 원인 확정 및 수정
+주의:
+- 20개 에피소드·연속 seed 42~61 결과이므로 통계적 일반화나 다른 레이아웃 성능을 주장하는 근거로는 부족하다.
+- Random의 배송 0회는 이번 20개 표본의 결과다. Random이 일반적으로 배송할 수 없다는 뜻은 아니다.
+- 두 정책 모두 평균 500 steps인 것은 최대 에피소드 길이까지 평가했다는 뜻이다.
+- Gymnasium passive checker의 reward 타입 경고는 RWARE의 다중 에이전트 reward list 반환과 단일 scalar 기대 사이의 차이에서 발생한다. 현재 성능 문제의 원인으로 볼 근거가 없어 환경 코드를 변경하지 않는다.
 
-사용자가 실행한 `diagnose_expert_unload.py --episodes 3 --seed 42` 결과에서 세 seed 모두 다음 조건이 확인됐다.
-- 원래 집기 위치는 범위 안이고 비고속도로다.
-- 배송 직후 해당 위치의 shelf grid 값은 0이다.
-- 적재 상태 BFS로 해당 위치에 도달할 수 있다.
-- 비어 있는 비고속도로 칸은 원래 집기 위치 하나다.
-- 운반 선반은 request queue에서 제거되었지만 계속 로봇에 연결되어 있다.
+### 8.2 하역 문제의 원인과 수정 내역
 
-원인은 `SingleAgentExpertPolicy._unload_target()`의 후보 점유 판정이다. RWARE는 운반 중인 Shelf 객체의 좌표를 로봇과 함께 갱신하고, grid 재계산 때 해당 선반 ID를 로봇 현재 칸의 shelf layer에 기록한다. 기존 코드는 하역 후보의 shelf layer가 반드시 0이어야 한다고 검사했다. 따라서 로봇이 원래 집기 위치에 도착하면 운반 중인 자기 선반 때문에 그 위치가 후보에서 탈락했다.
+배송 직후에도 RWARE의 `agent.carrying_shelf`는 None으로 초기화되지 않는다. 운반 선반 객체의 좌표는 로봇과 함께 이동하며, grid 재계산 때 해당 선반 ID가 로봇 현재 칸의 shelf layer에 기록된다.
 
-### 8.3 수정 내용 및 즉시 검증
+기존 `_unload_target()`은 모든 하역 후보의 shelf layer가 0이어야 한다고 검사했다. 따라서 로봇이 원래 집기 위치에 도착해도 자기 자신이 운반하는 선반 때문에 그 칸이 점유된 것으로 판정되어 후보에서 탈락했다.
 
-PR #4에서 다음을 수정했다.
+PR #4에서 다음과 같이 수정했다.
 - 비고속도로 후보 칸의 shelf ID가 0이면 후보로 인정한다.
-- 단, 현재 로봇 위치의 shelf ID가 현재 운반 중인 선반 ID와 일치하는 경우에도 후보로 인정한다.
+- 현재 위치의 shelf ID가 현재 운반 중인 선반 ID와 일치하는 경우에도 후보로 인정한다.
 - 다른 정지 선반 ID는 계속 거부한다.
-- 현재 칸에서 하역 시 `TOGGLE_LOAD`를 반환하는 회귀 테스트와 다른 선반 ID를 거부하는 테스트를 추가했다.
+- 두 조건을 각각 검증하는 회귀 테스트를 추가했다.
 
-PR #4:
-https://github.com/spljh050330/rware-marl-capstone/pull/4
+두 번째 회귀 테스트는 현재 칸에 다른 선반 ID가 있고, 다른 모든 칸을 고속도로로 설정해 대체 후보가 생기지 않도록 구성했다. 이를 통해 현재 칸의 다른 선반을 운반 중인 선반으로 오인하지 않는 조건을 분리해 검증한다.
 
-수정 브랜치:
-`fix/expert-allow-carried-shelf-unload-cell`
+### 8.3 다음 검증 단계: 100-episode paired evaluation
 
-실행 순서:
+20회 평가는 기능 수정 확인에는 충분히 유용하지만, Expert의 평균 성능과 seed 변동성을 안정적으로 추정하기에는 작다. 다음은 **동일한 tiny 단일 로봇 환경에서 100개 seed를 평가**한다.
+
+기존 20-episode CSV를 덮어쓰지 않도록 출력 파일을 별도로 지정한다.
+
 ```powershell
-git fetch origin
-git switch fix/expert-allow-carried-shelf-unload-cell
-git pull origin fix/expert-allow-carried-shelf-unload-cell
-
-python -m unittest discover -s tests -v
-python -m rware_marl.evaluation.evaluate_baselines --episodes 20 --seed 42
+python -m rware_marl.evaluation.evaluate_baselines --episodes 100 --seed 42 --output results/expert_baseline_tiny_1ag_100ep.csv
 ```
 
-테스트는 기존 9개에서 11개가 되어야 한다. 예상되는 중요한 변화는 Expert의 `unload_successes`가 양수가 되고, `unload_unreachable` 단계에 450회 이상 고착되는 현상이 사라지는 것이다. 배송 횟수는 1회보다 늘어날 수 있지만, 이는 아직 검증되지 않은 기대값이지 보장된 결과가 아니다.
+이 명령은 seed 42~141을 사용하며, 각 seed에서 Expert와 Random을 모두 실행한다. 두 정책이 동일 seed의 환경 초기화를 공유하는 paired 비교 구조다. 현재 evaluator는 각 정책 실행에서 별도의 환경을 만들고 동일 seed로 reset하므로, 정책 간 환경 초기 조건을 맞춘다.
 
-평가 CSV:
-`results/expert_baseline_tiny_1ag.csv`
+100회 결과에서 확인할 지표:
+1. Expert 평균·표준편차·최솟값·최댓값 배송 횟수
+2. Expert 배송 성공 에피소드 비율
+3. Random 평균 배송 횟수와 성공률
+4. Expert의 pickup_successes 및 unload_successes
+5. Expert의 phase_counts에서 반복 사이클이 유지되는지
+6. idle_ratio와 no_reachable_request_steps
+7. 에피소드별 배송 횟수의 편차 및 이상치
 
-CSV에서 반드시 확인:
-- `deliveries`: 에피소드당 배송 횟수
-- `pickup_successes`: 실제 집기 성공 횟수
-- `unload_successes`: 실제 하역 성공 횟수
-- `phase_counts`: `to_unload` 다음 `unload`가 발생하는지, 이후 `to_shelf` 및 `pickup`으로 반복되는지
-- `no_reachable_request_steps`: 새 요청 선반 탐색에 고착되는지
-
-### 8.4 다음 단계
+현재 evaluator의 콘솔은 평균 배송 횟수·성공률·평균 스텝만 출력한다. 상세 통계는 CSV를 기준으로 산출한다. 100회 결과를 받은 뒤 필요한 경우 별도 집계 스크립트를 추가해 평균, 표준편차, 중앙값, 사분위수 및 신뢰구간을 계산한다. 결과를 확인하기 전에는 성능 기준을 임의로 통과/실패 판정하지 않는다.
 
 ### 8.4 하역 해결 후 진행 순서
+
 
 1. 하역 성공 및 다음 요청 선반 재집기 확인
 2. 20회 기능 평가 후 100~200회 이상, 복수 seed 평가
