@@ -114,7 +114,9 @@ class PathPlannerTests(unittest.TestCase):
 
     def test_unload_does_not_treat_another_shelf_as_carried_shelf(self):
         base = FakeBase(height=3, width=3)
-        base._is_highway = lambda x, y: False
+        # Only the agent's current cell is a valid non-highway candidate.
+        # Since it contains a different shelf ID, no unload target should exist.
+        base._is_highway = lambda x, y: (x, y) != (1, 1)
         carried = SimpleNamespace(id=7)
         agent = SimpleNamespace(x=1, y=1, carrying_shelf=carried)
         base.grid[1, 1, 1] = 8  # A different stationary shelf ID.
