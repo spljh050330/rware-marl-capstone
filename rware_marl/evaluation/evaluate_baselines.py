@@ -33,6 +33,9 @@ def run_episode(policy_name: str, episode_seed: int, max_steps: int) -> dict:
         total_reward = 0.0
         action_counts = {action.name: 0 for action in Action}
         phase_counts: dict[str, int] = {}
+        position_changes = 0
+        pickup_successes = 0
+        unload_successes = 0
         steps = 0
 
         for steps in range(1, max_steps + 1):
@@ -45,8 +48,17 @@ def run_episode(policy_name: str, episode_seed: int, max_steps: int) -> dict:
                 raise ValueError(f"Unknown policy: {policy_name}")
 
             action_counts[Action(action).name] += 1
+            agent = env.unwrapped.agents[0]
+            before_position = (int(agent.x), int(agent.y))
+            carried_before = agent.carrying_shelf is not None
             _, rewards, terminated, truncated, _ = env.step([action])
             total_reward += float(rewards[0])
+            position_changes += int((int(agent.x), int(agent.y)) != before_position)
+            carried_after = agent.carrying_shelf is not None
+            if not carried_before and carried_after:
+                pickup_successes += 1
+            elif carried_before and not carried_after:
+                unload_successes += 1
             if terminated or truncated:
                 break
 
@@ -61,6 +73,10 @@ def run_episode(policy_name: str, episode_seed: int, max_steps: int) -> dict:
             "left_ratio": action_counts["LEFT"] / max(steps, 1),
             "right_ratio": action_counts["RIGHT"] / max(steps, 1),
             "toggle_ratio": action_counts["TOGGLE_LOAD"] / max(steps, 1),
+            "position_changes": position_changes,
+            "pickup_successes": pickup_successes,
+            "unload_successes": unload_successes,
+            "no_reachable_request_steps": phase_counts.get("no_reachable_request", 0),
             "phase_counts": ";".join(f"{k}:{v}" for k, v in sorted(phase_counts.items())),
         }
     finally:
