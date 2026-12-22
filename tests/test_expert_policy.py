@@ -1,17 +1,20 @@
-"""Unit tests for BFS planning, direction conversion, and action types."""
+"""Unit tests for BFS planning, direction conversion, and expert task selection."""
 
 import unittest
 from types import SimpleNamespace
 
+import gymnasium as gym
 import numpy as np
+import rware
 
 from rware_marl.baselines.path_planner import (
+    action_from_path,
     action_toward_direction,
     bfs_path,
     direction_for_step,
 )
 from rware_marl.baselines.expert_policy import SingleAgentExpertPolicy
-from rware.warehouse import Action, Direction
+from rware.warehouse import Action, Direction, RewardType
 
 
 class FakeBase:
@@ -64,19 +67,55 @@ class PathPlannerTests(unittest.TestCase):
         )
 
     def test_action_from_path_returns_rware_enum(self):
-        from rware_marl.baselines.path_planner import action_from_path
         agent = SimpleNamespace(x=1, y=1, dir=Direction.UP)
         action = action_from_path(agent, [(1, 1), (2, 1)])
         self.assertIs(action, Action.RIGHT)
 
     def test_expert_returns_enum_not_int(self):
-        # A small protocol fake is sufficient because this test only checks the
-        # no-request fallback path.
         fake_agent = SimpleNamespace(x=1, y=1, carrying_shelf=None)
         fake_base = SimpleNamespace(agents=[fake_agent], request_queue=[])
         fake_env = SimpleNamespace(unwrapped=fake_base)
         policy = SingleAgentExpertPolicy()
         self.assertIs(policy.act(fake_env), Action.NOOP)
+
+    def test_goal_coordinates_are_xy_and_requested_shelf_is_reachable(self):
+        # Tiny RWARE uses grid_size=(11, 10) and stores goals as (x, y):
+        # (4, 10), (5, 10). Reversing them produces out-of-bounds x=10.
+        base = FakeBase(height=11, width=10)
+        base.goals = [(4, 10), (5, 10)]
+        shelf = SimpleNamespace(x=2, y=2, id=1)
+        base.request_queue = [shelf]
+        base.grid[1, shelf.y, shelf.x] = shelf.id
+        agent = SimpleNamespace(x=1, y=2)
+
+        policy = SingleAgentExpertPolicy()
+        selected = policy._select_requested_shelf(base, agent)
+        self.assertIs(selected, shelf)
+
+    def test_seeded_tiny_environment_expert_does_not_idle_from_bad_goal_coordinates(self):
+        env = gym.make(
+            "rware-tiny-1ag-v2",
+            request_queue_size=1,
+            reward_type=RewardType.GLOBAL,
+            max_steps=500,
+        )
+        try:
+            env.reset(seed=42)
+            base = env.unwrapped
+            height, width = base.grid_size
+            for goal_x, goal_y in base.goals:
+                self.assertGreaterEqual(goal_x, 0)
+                self.assertLess(goal_x, width)
+                self.assertGreaterEqual(goal_y, 0)
+                self.assertLess(goal_y, height)
+
+            policy = SingleAgentExpertPolicy()
+            action = policy.act(env)
+            self.assertIsInstance(action, Action)
+            self.assertIsNot(action, Action.NOOP)
+            self.assertIn(policy.last_phase, {"to_shelf", "pickup"})
+        finally:
+            env.close()
 
 
 if __name__ == "__main__":
