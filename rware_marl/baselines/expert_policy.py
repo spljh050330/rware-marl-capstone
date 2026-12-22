@@ -26,6 +26,17 @@ class SingleAgentExpertPolicy:
     def _is_requested(base, shelf) -> bool:
         return shelf in base.request_queue
 
+    @staticmethod
+    def _goal_xy(goal) -> tuple[int, int]:
+        """Return an RWARE goal in (x, y) order.
+
+        Warehouse._make_layout_from_params stores goals as (x, y). The step()
+        method later unpacks each tuple as 'for y, x' only to index NumPy arrays
+        in [y, x] order; that local variable naming does not change the stored
+        tuple convention.
+        """
+        return int(goal[0]), int(goal[1])
+
     def _select_requested_shelf(self, base, agent):
         candidates = []
         start = (int(agent.x), int(agent.y))
@@ -36,8 +47,8 @@ class SingleAgentExpertPolicy:
                 continue
 
             best_delivery_distance = None
-            for goal in base.goals:  # RWARE stores goals as (y, x).
-                goal_xy = (int(goal[1]), int(goal[0]))
+            for goal in base.goals:
+                goal_xy = self._goal_xy(goal)
                 to_goal = bfs_path(
                     base,
                     shelf_pos,
@@ -62,28 +73,40 @@ class SingleAgentExpertPolicy:
         return candidates[0][2]
 
     def _unload_target(self, base, agent):
-        """Prefer the pickup cell, which became empty when the shelf was lifted."""
+        """Find a reachable non-highway cell for dropping the carried shelf.
+
+        The carried shelf follows the robot and is written into the shelf grid
+        at the robot's current position. Therefore, the current cell is a
+        valid unload target even though its shelf-layer value equals carried_id.
+        Other occupied shelf cells remain invalid.
+        """
         height, width = base.grid_size
+        start = (int(agent.x), int(agent.y))
+        carried_id = int(agent.carrying_shelf.id)
+
+        def is_unload_candidate(x: int, y: int) -> bool:
+            if not (0 <= x < width and 0 <= y < height):
+                return False
+            if bool(base._is_highway(x, y)):
+                return False
+            shelf_id = int(base.grid[1, y, x])
+            return shelf_id == 0 or (
+                (x, y) == start and shelf_id == carried_id
+            )
+
         candidates = []
         if self.pickup_origin is not None:
             x, y = self.pickup_origin
-            if (
-                0 <= x < width
-                and 0 <= y < height
-                and not bool(base._is_highway(x, y))
-                and int(base.grid[1, y, x]) == 0
-            ):
+            if is_unload_candidate(x, y):
                 candidates.append(self.pickup_origin)
 
         if not candidates:
             for y in range(height):
                 for x in range(width):
-                    if not bool(base._is_highway(x, y)) and int(base.grid[1, y, x]) == 0:
+                    if is_unload_candidate(x, y):
                         candidates.append((x, y))
 
-        start = (int(agent.x), int(agent.y))
         reachable = []
-        carried_id = int(agent.carrying_shelf.id)
         for target in candidates:
             path = bfs_path(
                 base,
@@ -131,8 +154,8 @@ class SingleAgentExpertPolicy:
         if self._is_requested(base, carried):
             best_path = None
             best_key = None
-            for goal in base.goals:  # RWARE stores goals as (y, x).
-                goal_xy = (int(goal[1]), int(goal[0]))
+            for goal in base.goals:
+                goal_xy = self._goal_xy(goal)
                 path = bfs_path(
                     base,
                     position,
@@ -141,7 +164,7 @@ class SingleAgentExpertPolicy:
                     excluded_shelf_id=int(carried.id),
                 )
                 if path is not None:
-                    key = (len(path), int(goal[0]), int(goal[1]))
+                    key = (len(path), goal_xy[1], goal_xy[0])
                     if best_key is None or key < best_key:
                         best_key, best_path = key, path
 
