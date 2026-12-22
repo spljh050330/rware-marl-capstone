@@ -128,6 +128,8 @@ random: mean_deliveries=0.000, success_rate=0.0%, mean_steps=500.0
 | 평균 idle ratio | 0.000 | 0.202 |
 | no-reachable-request step 합계 | 0 | 0 |
 
+집계 파일: \`results/expert_baseline_tiny_1ag_100ep_summary.csv\`. 에피소드별 원시 CSV는 사용자의 로컬 \`results/expert_baseline_tiny_1ag_100ep.csv\`에 있으며, 현재 PR 브랜치에는 집계 파일만 추가했다. 원시 CSV를 저장소에 보존하려면 아래 원격 동기화 절차를 거친 뒤 로컬 파일을 추가·push한다.
+
 * 배송 성공 에피소드는 해당 에피소드에서 배송이 1회 이상 발생한 경우로 정의한다. 이는 요청 큐 전체 처리 또는 에피소드 내 모든 작업의 완수를 뜻하지 않는다.
 
 Expert 배송 수 분포: 13회 6개, 14회 28개, 15회 40개, 16회 22개, 17회 4개. 평균 배송 수의 95% t 신뢰구간은 약 14.712–15.088이다. 이 구간은 해당 100개 seed 표본을 바탕으로 한 평균 추정치이며, 다른 레이아웃·로봇 수로 일반화되는 구간이 아니다.
