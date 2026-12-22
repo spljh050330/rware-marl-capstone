@@ -92,6 +92,38 @@ class PathPlannerTests(unittest.TestCase):
         selected = policy._select_requested_shelf(base, agent)
         self.assertIs(selected, shelf)
 
+    def test_expert_unloads_when_carried_shelf_occupies_current_cell(self):
+        base = FakeBase(height=3, width=3)
+        base._is_highway = lambda x, y: False
+        carried = SimpleNamespace(id=7)
+        agent = SimpleNamespace(
+            x=1, y=1, dir=Direction.UP, carrying_shelf=carried
+        )
+        base.agents = [agent]
+        base.request_queue = []
+        base.grid[1, 1, 1] = carried.id
+
+        env = SimpleNamespace(unwrapped=base)
+        policy = SingleAgentExpertPolicy()
+        policy.pickup_origin = (1, 1)
+
+        action = policy.act(env)
+
+        self.assertIs(action, Action.TOGGLE_LOAD)
+        self.assertEqual(policy.last_phase, "unload")
+
+    def test_unload_does_not_treat_another_shelf_as_carried_shelf(self):
+        base = FakeBase(height=3, width=3)
+        base._is_highway = lambda x, y: False
+        carried = SimpleNamespace(id=7)
+        agent = SimpleNamespace(x=1, y=1, carrying_shelf=carried)
+        base.grid[1, 1, 1] = 8  # A different stationary shelf ID.
+
+        policy = SingleAgentExpertPolicy()
+        policy.pickup_origin = (1, 1)
+
+        self.assertIsNone(policy._unload_target(base, agent))
+
     def test_seeded_tiny_environment_expert_does_not_idle_from_bad_goal_coordinates(self):
         env = gym.make(
             "rware-tiny-1ag-v2",
