@@ -26,6 +26,17 @@ class SingleAgentExpertPolicy:
     def _is_requested(base, shelf) -> bool:
         return shelf in base.request_queue
 
+    @staticmethod
+    def _goal_xy(goal) -> tuple[int, int]:
+        """Return an RWARE goal in (x, y) order.
+
+        Warehouse._make_layout_from_params stores goals as (x, y). The step()
+        method later unpacks each tuple as 'for y, x' only to index NumPy arrays
+        in [y, x] order; that local variable naming does not change the stored
+        tuple convention.
+        """
+        return int(goal[0]), int(goal[1])
+
     def _select_requested_shelf(self, base, agent):
         candidates = []
         start = (int(agent.x), int(agent.y))
@@ -36,8 +47,8 @@ class SingleAgentExpertPolicy:
                 continue
 
             best_delivery_distance = None
-            for goal in base.goals:  # RWARE stores goals as (y, x).
-                goal_xy = (int(goal[1]), int(goal[0]))
+            for goal in base.goals:
+                goal_xy = self._goal_xy(goal)
                 to_goal = bfs_path(
                     base,
                     shelf_pos,
@@ -131,8 +142,8 @@ class SingleAgentExpertPolicy:
         if self._is_requested(base, carried):
             best_path = None
             best_key = None
-            for goal in base.goals:  # RWARE stores goals as (y, x).
-                goal_xy = (int(goal[1]), int(goal[0]))
+            for goal in base.goals:
+                goal_xy = self._goal_xy(goal)
                 path = bfs_path(
                     base,
                     position,
@@ -141,7 +152,7 @@ class SingleAgentExpertPolicy:
                     excluded_shelf_id=int(carried.id),
                 )
                 if path is not None:
-                    key = (len(path), int(goal[0]), int(goal[1]))
+                    key = (len(path), goal_xy[1], goal_xy[0])
                     if best_key is None or key < best_key:
                         best_key, best_path = key, path
 
