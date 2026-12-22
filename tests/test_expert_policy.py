@@ -1,4 +1,4 @@
-"""Unit tests for the BFS planner and action conversion."""
+"""Unit tests for BFS planning, direction conversion, and action types."""
 
 import unittest
 from types import SimpleNamespace
@@ -10,6 +10,7 @@ from rware_marl.baselines.path_planner import (
     bfs_path,
     direction_for_step,
 )
+from rware_marl.baselines.expert_policy import SingleAgentExpertPolicy
 from rware.warehouse import Action, Direction
 
 
@@ -61,6 +62,21 @@ class PathPlannerTests(unittest.TestCase):
         self.assertEqual(
             action_toward_direction(Direction.DOWN, Direction.UP), Action.RIGHT
         )
+
+    def test_action_from_path_returns_rware_enum(self):
+        from rware_marl.baselines.path_planner import action_from_path
+        agent = SimpleNamespace(x=1, y=1, dir=Direction.UP)
+        action = action_from_path(agent, [(1, 1), (2, 1)])
+        self.assertIs(action, Action.RIGHT)
+
+    def test_expert_returns_enum_not_int(self):
+        # A small protocol fake is sufficient because this test only checks the
+        # no-request fallback path.
+        fake_agent = SimpleNamespace(x=1, y=1, carrying_shelf=None)
+        fake_base = SimpleNamespace(agents=[fake_agent], request_queue=[])
+        fake_env = SimpleNamespace(unwrapped=fake_base)
+        policy = SingleAgentExpertPolicy()
+        self.assertIs(policy.act(fake_env), Action.NOOP)
 
 
 if __name__ == "__main__":
